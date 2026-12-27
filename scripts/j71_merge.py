@@ -112,6 +112,51 @@ def merge_wifi(stock, staging, dest, files, report):
     print("Wi-Fi resource files:", len(selected), "from", report["wifi"]["source_build"])
 
 
+LOADER = "usr/libexec/wifiFirmwareLoaderLegacy"
+LOADER_CONFIG = "System/Library/LaunchDaemons/com.apple.wifiFirmwareLoaderLegacy.plist"
+BLUE_TOOL = "usr/sbin/BlueTool"
+BT_SERVICE = "usr/sbin/bluetoothd"
+
+
+def stage_radio_tools(native, staging):
+    """Read stock files only. No changes to signed bytes or service registration."""
+    config = read_plist(native / LOADER_CONFIG)
+    argv = config.get("ProgramArguments") or []
+    program = config.get("Program") or (argv[0] if argv else "")
+    if program != "/" + LOADER or not config.get("Label"):
+        raise ValueError("Unexpected Wi-Fi loader configuration")
+    records = {}
+    for name in (LOADER, LOADER_CONFIG, BLUE_TOOL, BT_SERVICE):
+        path = native / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Invalid radio input {name}")
+        records[name] = digest(path)
+        if name != BT_SERVICE:
+            copy_data(path, staging / name)
+    return records
+
+
+def merge_radio_tools(stock, staging, dest, records, report):
+    # Keep any existing 13.7 service. Never mix a loader with a different plist.
+    occupied = [(stock / n).exists() or (stock / n).is_symlink()
+                for n in (LOADER, LOADER_CONFIG)]
+    selected = [] if any(occupied) else [LOADER, LOADER_CONFIG]
+    if not (stock / BLUE_TOOL).exists() and not (stock / BLUE_TOOL).is_symlink():
+        selected.append(BLUE_TOOL)
+    for name in selected:
+        target = dest / name
+        copy_data(staging / name, target)
+        target.chmod(0o644 if name == LOADER_CONFIG else 0o755)
+        if digest(target) != records[name]:
+            raise ValueError(f"Radio file copy mismatch: {name}")
+        report["additions"][name] = records[name]
+    report["wifi"].update(loader_included=LOADER in selected, service_registered=False)
+    report["bluetooth"] = dict(tool_added=BLUE_TOOL in selected,
+                               native_service_sha256=records[BT_SERVICE],
+                               service_replaced=False, runtime_verified=False)
+    print("Stock radio files added:", selected, "Bluetooth service unchanged")
+
+
 def merge(stock, delta, dest):
     # Include stock sibling models, never framework executables or launch services.
     for group in GROUPS:
@@ -155,7 +200,7 @@ def merge(stock, delta, dest):
         raise ValueError("Incomplete camera settings")
     read_plist(dest / THERMAL_OUT)
     return dict(board="J71AP", product="iPad4,1", build="17H35", bootable=False,
-                scope="model configuration, input and Wi-Fi resources only",
+                scope="model configuration, input and stock radio resources only",
                 unchanged_stock_files=len(before), additions=added)
 
 
@@ -181,15 +226,16 @@ def main():
         staging = Path(work) / "inputs"
 
         def prepare(source):
-            return native_resources(source, delta), stage_inputs(source, staging), stage_wifi(source, staging)
+            return native_resources(source, delta), stage_inputs(source, staging), stage_wifi(source, staging), stage_radio_tools(source, staging)
 
-        native, inputs, wifi = process_image(specs["j72"], prepare, args.ipsw_dir)
+        native, inputs, wifi, radio = process_image(specs["j72"], prepare, args.ipsw_dir)
 
         def combine(stock):
             convert_configs(native, stock, delta)
             report = merge(stock, delta, merged)
             merge_inputs(stock, staging, merged, inputs, report)
             merge_wifi(stock, staging, merged, wifi, report)
+            merge_radio_tools(stock, staging, merged, radio, report)
             return report
 
         report = process_image(specs["j96"], combine, args.ipsw_dir)
