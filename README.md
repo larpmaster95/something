@@ -1,8 +1,34 @@
-# AirBridge-Refract R1 — J72 boot bring-up
+# AirBridge-Refract R1 — J72 launcher and J71 offline port
 
 An independent orchestration layer, not a prebuilt IPSW, based on the user's supplied Refract 1.0.2 source archive (Git revision `9fc4f699f9899c92853d9d11a74b252a41afce5f`). Original project: https://github.com/CelestialSayuki/refract (GPL-3.0). The uploaded GitHub ZIP has empty submodule directories; the launcher checks out the actual pinned Git revision so the upstream setup can obtain pinned submodules. This package contains new scripts only, not Apple's firmware or a copy of Refract itself.
 
-## Compatibility and limits
+## iPad Air Wi-Fi (A1474, iPad4,1, J71AP)
+
+The J71 work is offline. The USB installer remains J72-only. Do not run the J72 installation steps below for a Wi-Fi Air.
+
+| Workflow | What it verifies | Output |
+| --- | --- | --- |
+| [J71 Wi-Fi iPadOS 13 offline check](https://github.com/larpmaster95/something/actions/workflows/j71.yml) | The 16H88 Air kernels match, the device tree identifies iPad4,1 and J71AP, and the kernel build completes with test volume numbers | Logs and hashes |
+| [J71 Wi-Fi model resources](https://github.com/larpmaster95/something/actions/workflows/j71-resources.yml) | J71-specific files can be read from 16H88 and adapted using iPadOS 13.7 (17H35) templates | A manifest with SHA-256 hashes |
+
+The resource builder reads the shared Air restore image and selects the J71 audio tunings, ACT and MediaToolbox files. It moves the thermal settings to the iPadOS 13 location. It uses Refract’s A7 converters to combine the J71 camera and 1 GB memory settings with the J81 templates in the 13.7 image. The input J72 profile identifies the shared Apple download. No J72 resource directory or cellular firmware is copied.
+
+### Reproducing the resource build
+
+Run from the AirBridge checkout with Python 3.11 or later, the pinned Refract source, and a working read-only APFS reader. On Linux this uses FUSE 3. The workflow builds the pinned reader from source for Ubuntu. No iPad or sudo is needed by the Python script.
+
+```bash
+export REFRACT_DIR="$HOME/airbridge-refract/upstream"
+python3 scripts/j71_resources.py --ipsw-dir "$REFRACT_DIR/ipsw"
+```
+
+That directory must contain both original Apple restore archives, `iPad_64bit_12.5.8_16H88_Restore.ipsw` and `iPad_64bit_TouchID_13.7_17H35_Restore.ipsw`. Alternatively, replace `--ipsw-dir "$REFRACT_DIR/ipsw"` with `--download` to fetch about 6.66 GB from Apple. Temporary space is also needed for the uncompressed disk image. Each archive is checked against the pinned SHA-256 before extraction.
+
+Local runs create `j71-resources/` with the converted files and `manifest.json`. Choose a fresh output directory with `--out` for subsequent runs. Keep Apple files out of Git. GitHub Actions publishes only the manifest.
+
+The output is a subset of system resources. It contains no complete system image. No workflow tests physical boot, camera operation, thermal behavior, or available installation space.
+
+## J72 launcher compatibility and limits
 
 - **Only iPad Air 1 A1475 / iPad4,2 / J72AP** is enabled. A1474 and A1476 are not adapted in the supplied version. Do not override the guard.
 - Original OS must be iOS 12.5.8 (16H88). Back up with Apple Devices/iTunes before testing.
