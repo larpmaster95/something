@@ -64,6 +64,54 @@ def merge_inputs(stock, staging, dest, inputs, report):
     report["input_resources"] = decisions
 
 
+WIFI = "usr/share/firmware/wifi/4324b5"
+
+
+def stage_wifi(native, staging):
+    # Read just the shared A7 radio data. No daemons or launch configuration.
+    folder = native / WIFI
+    if not folder.is_dir() or folder.is_symlink():
+        raise ValueError("Missing native BCM4324B5 directory")
+    files = {}
+    seen = set()
+    for source in sorted(folder.rglob("*")):
+        if source.is_symlink():
+            raise ValueError(f"Unexpected Wi-Fi link: {source}")
+        if source.is_dir():
+            continue
+        name = source.relative_to(native).as_posix()
+        if not source.is_file() or name.casefold() in seen:
+            raise ValueError(f"Invalid Wi-Fi resource: {name}")
+        seen.add(name.casefold())
+        copy_data(source, staging / name)
+        files[name] = digest(source)
+        if digest(staging / name) != files[name]:
+            raise ValueError(f"Wi-Fi resource mismatch: {name}")
+    if not files:
+        raise ValueError("Empty native Wi-Fi folder")
+    return files
+
+
+def merge_wifi(stock, staging, dest, files, report):
+    # Never mix 12.x and 13.x data in the same chipset directory.
+    current = stock / WIFI
+    if current.is_symlink() or (current.exists() and not current.is_dir()):
+        raise ValueError("Invalid stock Wi-Fi directory")
+    present = current.is_dir()
+    selected = stage_wifi(stock, dest) if present else files
+    if present:
+        report["unchanged_stock_files"] += len(selected)
+    else:
+        for name, sha in files.items():
+            copy_data(staging / name, dest / name)
+            if digest(dest / name) != sha:
+                raise ValueError(f"Wi-Fi output mismatch: {name}")
+        report["additions"].update(files)
+    report["wifi"] = dict(chipset="4324b5", source_build="17H35" if present else "16H88",
+                          files=selected, runtime_verified=False, loader_included=False)
+    print("Wi-Fi resource files:", len(selected), "from", report["wifi"]["source_build"])
+
+
 def merge(stock, delta, dest):
     # Include stock sibling models, never framework executables or launch services.
     for group in GROUPS:
@@ -107,7 +155,7 @@ def merge(stock, delta, dest):
         raise ValueError("Incomplete camera settings")
     read_plist(dest / THERMAL_OUT)
     return dict(board="J71AP", product="iPad4,1", build="17H35", bootable=False,
-                scope="model configuration and input resources only",
+                scope="model configuration, input and Wi-Fi resources only",
                 unchanged_stock_files=len(before), additions=added)
 
 
@@ -133,14 +181,15 @@ def main():
         staging = Path(work) / "inputs"
 
         def prepare(source):
-            return native_resources(source, delta), stage_inputs(source, staging)
+            return native_resources(source, delta), stage_inputs(source, staging), stage_wifi(source, staging)
 
-        native, inputs = process_image(specs["j72"], prepare, args.ipsw_dir)
+        native, inputs, wifi = process_image(specs["j72"], prepare, args.ipsw_dir)
 
         def combine(stock):
             convert_configs(native, stock, delta)
             report = merge(stock, delta, merged)
             merge_inputs(stock, staging, merged, inputs, report)
+            merge_wifi(stock, staging, merged, wifi, report)
             return report
 
         report = process_image(specs["j96"], combine, args.ipsw_dir)
