@@ -1,0 +1,114 @@
+"""Merge J71 settings with stock iPadOS 13.7 model configuration directories locally.
+Requires the pinned Refract source at REFRACT_DIR. No USB or system writes.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import zipfile
+from j71_resources import (native_resources, convert_configs, process_image,
+                           copy_data, read_plist, THERMAL_OUT)
+
+GROUPS = ("Library/Audio/Tunings",
+          "System/Library/Frameworks/MediaToolbox.framework",
+          "System/Library/PrivateFrameworks/ACTFramework.framework")
+MEMORY = "System/Library/LaunchDaemons/com.apple.jetsamproperties.J71.plist"
+CAMERA = GROUPS[1] + "/J71/AVCaptureSession.plist"
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def merge(stock, delta, dest):
+    # Include stock sibling models, never framework executables or launch services.
+    for group in GROUPS:
+        parent = stock / group
+        if not parent.is_dir():
+            raise ValueError(f"Missing 13.7 resource parent {group}")
+        for model in sorted(parent.iterdir()):
+            if model.name.startswith("J") and model.name[1:].isdigit() and model.is_dir():
+                copy_data(model, dest / group / model.name)
+    for name in (MEMORY, THERMAL_OUT):
+        path = stock / name
+        for item in sorted(path.parent.glob(path.name.replace("J71", "J[0-9]*"))):
+            if item.is_file():
+                copy_data(item, dest / item.relative_to(stock))
+    before = {p.relative_to(dest): digest(p) for p in dest.rglob("*") if p.is_file()}
+    names = {str(p).casefold() for p in before}
+    added = {}
+    for p in sorted(delta.rglob("*")):
+        if not p.is_file():
+            continue
+        name = p.relative_to(delta).as_posix()
+        if name not in (MEMORY, THERMAL_OUT) and not any(name.startswith(g + "/J71/") for g in GROUPS):
+            raise ValueError(f"Unexpected model file {name}")
+        if name.casefold() in names or (stock / name).exists():
+            raise ValueError(f"Destination conflict {name}")
+        names.add(name.casefold())
+        copy_data(p, dest / name)
+        added[name] = digest(dest / name)
+        if added[name] != digest(p):
+            raise ValueError(f"Copy mismatch {name}")
+    for name, sha in before.items():
+        if digest(dest / name) != sha:
+            raise ValueError(f"Stock configuration changed {name}")
+    for group in GROUPS:
+        if not any(n.startswith(group + "/J71/") for n in added):
+            raise ValueError(f"Empty J71 group {group}")
+    if read_plist(dest / MEMORY)["Version4"]["PListDevice"]["MemoryCapacity"] != "1024":
+        raise ValueError("Incorrect memory class")
+    cameras = read_plist(dest / CAMERA)["AVCaptureDevices"]
+    if {c["position"] for c in cameras if c.get("mediaType") == "vide" and c.get("MultiStream")} != {1, 2}:
+        raise ValueError("Incomplete camera settings")
+    read_plist(dest / THERMAL_OUT)
+    return dict(board="J71AP", product="iPad4,1", build="17H35", bootable=False,
+                scope="merged model configuration directories only",
+                unchanged_stock_files=len(before), additions=added)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--ipsw-dir", type=Path)
+    mode.add_argument("--download", action="store_true", help="download 6.66 GB from Apple")
+    parser.add_argument("--out", type=Path, default=Path("j71-resources"))
+    args = parser.parse_args()
+    sys.path.insert(0, os.environ.get("REFRACT_DIR", str(Path.home() / "airbridge-refract/upstream")))
+    from core import target
+    specs = target.load("j72-ios13")["source_profiles"]
+    if (specs["j72"]["build"], specs["j96"]["build"]) != ("16H88", "17H35"):
+        raise ValueError("Unexpected firmware release")
+    if args.out.exists() or args.out.is_symlink():
+        parser.error("Select a new directory with --out")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.out.parent) as work:
+        delta, result = Path(work) / "delta", Path(work) / "result"
+        result.mkdir()
+        merged = result / "settings"
+        native = process_image(specs["j72"], lambda p: native_resources(p, delta), args.ipsw_dir)
+
+        def combine(stock):
+            convert_configs(native, stock, delta)
+            return merge(stock, delta, merged)
+
+        report = process_image(specs["j96"], combine, args.ipsw_dir)
+        archive = result / "J71-settings.zip"
+        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
+            for name in sorted(report["additions"]):
+                z.write(merged / name, name)
+        with zipfile.ZipFile(archive) as z:
+            if {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()} != report["additions"]:
+                raise ValueError("Archive contents mismatch")
+        (result / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
+        result.rename(args.out)
+        print("Merged", len(report["additions"]), "J71 files. Preserved",
+              report["unchanged_stock_files"], "stock settings. No boot image created.")
+
+
+if __name__ == "__main__":
+    main()
