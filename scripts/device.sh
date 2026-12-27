@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# Normal-mode identification is independent of Refract and never falls back to DFU.
+if [[ "${1:-}" == identify && $# -gt 1 ]]; then
+  if [[ $# -ne 2 || "$2" != --normal ]]; then
+    echo "Usage: bash scripts/device.sh identify [--normal]" >&2
+    exit 2
+  fi
+  exec python3 "$HERE/j71_inventory.py" --normal
+fi
 source "$HERE/upstream.sh"
 [[ -x "$REFRACT_DIR/.venv/bin/python" ]] || { echo "Run scripts/prepare.sh first."; exit 1; }
 [[ "$(git -C "$REFRACT_DIR" rev-parse HEAD)" == "$REFRACT_COMMIT" ]] || { echo "Wrong upstream revision."; exit 1; }
@@ -46,5 +54,5 @@ case "${1:-}" in
     ;;
   list) r slots list ;;
   gui) "$PY" gui.py ;;
-  *) echo "Usage: bash scripts/device.sh {identify|install [13|14|15]|boot ID|list|gui}"; exit 2 ;;
+  *) echo "Usage: bash scripts/device.sh {identify [--normal]|install [13|14|15]|boot ID|list|gui}"; exit 2 ;;
 esac
