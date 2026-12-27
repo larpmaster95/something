@@ -22,12 +22,16 @@ jobs:
           source scripts/upstream.sh
           prepare_checkout
           echo "REFRACT_DIR=$REFRACT_DIR" >> "$GITHUB_ENV"
-          if ! command -v fusermount3; then
-            sudo apt-get update
-            sudo apt-get install -y fuse3
-          fi
+          sudo apt-get update
+          sudo apt-get install -y fuse3 libfuse3-dev libbz2-dev libattr1-dev zlib1g-dev cmake
+          reader="$REFRACT_DIR/tools/vendor/linux/x86_64/apfs-fuse"
+          mv "$reader" "$RUNNER_TEMP/apfs-fuse.prebuilt"
+          python3 "$REFRACT_DIR/tools/build_apfs_fuse.py"
+          ldd "$reader"
           test -c /dev/fuse
           df -h "$RUNNER_TEMP"
+      - name: Test resource mapping
+        run: python3 -m unittest discover -s tests -p test_resources.py -v
       - name: Convert the Wi-Fi model settings using original Apple images
         run: python3 -u scripts/j71_resources.py --download
       - name: Publish only the resource manifest
