@@ -1,0 +1,45 @@
+name: AirBridge Refract - host and offline kernel build
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_check:
+        description: "Run full unsigned A7 iOS 13 kernel patch chain (requires Apple CDN access)"
+        type: boolean
+        default: true
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      REFRACT_DIR: ${{ runner.temp }}/refract-upstream
+      REFRACT_DOWNLOAD_IPSW: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host packages
+        run: bash scripts/host-deps.sh
+      - name: Build host tooling at pinned upstream revision
+        run: bash scripts/prepare.sh 2>&1 | tee host-build.log
+      - name: Validate launcher guards
+        run: python3 -m unittest discover -s tests -v
+      - name: Build unsigned A7 kernel locally on runner
+        if: inputs.kernel_check
+        run: |
+          mkdir -p reports
+          "$REFRACT_DIR/.venv/bin/python" scripts/offline_kernel.py --source "$REFRACT_DIR" --report "$PWD/reports/kernel.json" 2>&1 | tee reports/kernel.log
+      - name: Upload text build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airbridge-j72-build-report
+          path: |
+            host-build.log
+            reports/
+          if-no-files-found: warn
+          retention-days: 7
