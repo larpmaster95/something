@@ -1,0 +1,45 @@
+name: J71 Wi-Fi iPadOS 13 offline check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/j71_check.py', '.github/workflows/j71.yml']
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      REFRACT_DOWNLOAD_IPSW: "1"
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set upstream checkout directory
+        run: echo "REFRACT_DIR=$RUNNER_TEMP/refract-upstream" >> "$GITHUB_ENV"
+      - name: Install host packages
+        run: bash scripts/host-deps.sh
+      - name: Build host tooling at pinned upstream revision
+        run: bash scripts/prepare.sh 2>&1 | tee host-build.log
+      - name: Validate launcher guards
+        run: python3 -m unittest discover -s tests -v
+      - name: Validate J71 DeviceTree and build unsigned A7 kernel
+        run: |
+          mkdir -p reports
+          "$REFRACT_DIR/.venv/bin/python" scripts/j71_check.py --source "$REFRACT_DIR" --report "$PWD/reports/j71.json" 2>&1 | tee reports/j71.log
+      - name: Upload text build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airbridge-j71-offline-report
+          path: |
+            host-build.log
+            reports/
+          if-no-files-found: warn
+          retention-days: 7
