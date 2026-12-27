@@ -33,11 +33,19 @@ def check_tree(tree):
     from patches.lib.devicetree import props, find_node_by_path
     root = tree["device-tree"]
     meta = props(root)
-    if "j71ap" not in json.dumps(meta).lower():
-        raise ValueError("Missing J71AP in native tree root")
+    models = [p.get("value") for p in root if isinstance(p, dict) and p.get("name") == "model"]
+    if len(models) != 1 or str(models[0]).casefold() != "j71ap":
+        raise ValueError(f"Expected a single J71AP model, got {models!r}")
     fstab = find_node_by_path(root, ["filesystems","fstab"]) or []
     entries = [props(n) for n in fstab if isinstance(n,list)]
-    volumes = {e.get("vol.fs_name"): e.get("vol.fs_spec") for e in entries}
+    volumes = {}
+    for entry in entries:
+        name = entry.get("vol.fs_name")
+        if name is None:
+            continue
+        if name in volumes:
+            raise ValueError(f"Duplicate volume name: {name}")
+        volumes[name] = entry.get("vol.fs_spec")
     if "Baseband-Data" in volumes or volumes.get("System") != "/dev/disk0s1s3" or volumes.get("Data") != "/dev/disk0s1s4":
         raise ValueError("Unexpected test fstab: " + str(volumes))
     return {"model":meta.get("model"), "test_volumes":volumes,
@@ -61,7 +69,7 @@ def main():
     from tools.fetch_checkra1n import ssl_context
     if ssl_context().verify_mode != ssl.CERT_REQUIRED:
         raise RuntimeError("CA bundle unavailable. Set SSL_CERT_FILE before retrying.")
-    result=dict(target="j71-ios13",bootable=False,success=False,steps=[])
+    result=dict(target="j71-ios13",bootable=False,scope="offline dt and kc only",synthetic_volumes=True,rootfs_built=False,success=False,steps=[])
     try:
         with tempfile.TemporaryDirectory(prefix="j71-") as work:
             ctx=Context(profile(),workdir=work)
