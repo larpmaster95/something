@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['scripts/j71_resources.py', '.github/workflows/j71-resources.yml']
+    paths: ['scripts/j71_merge.py', 'scripts/j71_resources.py', '.github/workflows/j71-resources.yml']
 permissions:
   contents: read
 jobs:
@@ -32,12 +32,20 @@ jobs:
           df -h "$RUNNER_TEMP"
       - name: Test resource mapping
         run: python3 -m unittest discover -s tests -p test_resources.py -v
-      - name: Convert the Wi-Fi model settings using original Apple images
-        run: python3 -u scripts/j71_resources.py --download
-      - name: Publish only the resource manifest
+      - name: Package the offline integration tool
+        run: |
+          mkdir -p "$RUNNER_TEMP/merge-tool"
+          cp scripts/j71_merge.py scripts/j71_resources.py "$RUNNER_TEMP/merge-tool/"
+          python3 -m zipapp "$RUNNER_TEMP/merge-tool" -m 'j71_merge:main' -o AirBridge-J71.pyz
+          python3 AirBridge-J71.pyz --help
+      - name: Merge model settings against stock 17H35 and verify archive
+        run: python3 -u AirBridge-J71.pyz --download
+      - name: Publish tool and integration report only
         uses: actions/upload-artifact@v4
         with:
-          name: j71-resource-manifest
-          path: j71-resources/manifest.json
+          name: AirBridge-J71-integration
+          path: |
+            AirBridge-J71.pyz
+            j71-resources/integration.json
           if-no-files-found: error
           retention-days: 7
