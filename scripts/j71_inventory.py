@@ -75,13 +75,18 @@ def audit(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offline", action="store_true", help="skip USB inventory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--normal", action="store_true", help="only read product, OS and space over USB")
+    mode.add_argument("--offline", action="store_true", help="skip USB inventory")
     args = parser.parse_args()
     root = Path(os.environ.get("REFRACT_DIR", Path.home() / "airbridge-refract/upstream"))
     try:
-        audit(root)
+        if not args.normal:
+            audit(root)
         if not args.offline:
             inventory()
+            if args.normal:
+                print("J71 Wi-Fi identified in normal mode. J71 boot and install are unavailable.")
     except (OSError, ValueError, SyntaxError, KeyError) as e:
         sys.exit(f"Inventory incomplete: {e}")
 
