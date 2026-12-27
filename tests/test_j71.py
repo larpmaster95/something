@@ -39,3 +39,23 @@ class Board(unittest.TestCase):
         for bad in (self.tree("J72AP"),self.tree(data=2),self.tree(cellular=True)):
             with self.assertRaises(ValueError):
                 check_tree(bad)
+
+    def test_board_identity_is_exact(self):
+        for model in ("J71AP-extra", "J72AP", ""):
+            tree = self.tree(model)
+            tree["device-tree"].append(dict(name="comment", value="J71AP"))
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                check_tree(tree)
+        tree = self.tree()
+        tree["device-tree"].insert(0, dict(name="model", value="J72AP"))
+        with self.assertRaises(ValueError):
+            check_tree(tree)
+
+    def test_conflicting_volume(self):
+        from patches.lib.devicetree import find_node_by_path
+        tree = self.tree()
+        table = find_node_by_path(tree["device-tree"], ["filesystems", "fstab"])
+        table.insert(1, [dict(name="vol.fs_name", value="Data"),
+                         dict(name="vol.fs_spec", value="/dev/disk0s1s2")])
+        with self.assertRaises(ValueError):
+            check_tree(tree)
