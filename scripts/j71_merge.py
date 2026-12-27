@@ -157,6 +157,62 @@ def merge_radio_tools(stock, staging, dest, records, report):
     print("Stock radio files added:", selected, "Bluetooth service unchanged")
 
 
+def stage_regulatory(native, staging):
+    from patches.device.s5l8960x.ios13.rootfs.model_files import IMAGES
+    from patches.shared.impl.rootfs.regulatory_image import names
+    light, dark = names("J71")
+    selected = {}
+    for basename in (light, dark):
+        name = IMAGES + "/" + basename
+        path = native / name
+        if basename == dark and not path.exists():
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing J71 regulatory image: {name}")
+        with path.open("rb") as stream:
+            if stream.read(8) != bytes.fromhex("89504e470d0a1a0a"):
+                raise ValueError(f"Invalid image: {name}")
+        copy_data(path, staging / name)
+        selected[name] = digest(path)
+    return selected
+
+
+def write_archive(archive, merged, report):
+    # Normalize ZIP timestamps and permissions for repeatable local builds.
+    with zipfile.ZipFile(archive, "x") as z:
+        for name in sorted(report["additions"]):
+            item = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            item.create_system = 3
+            item.external_attr = (0o100755 if name in (LOADER, BLUE_TOOL) else 0o100644) << 16
+            z.writestr(item, (merged / name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(archive) as z:
+        if z.namelist() != sorted(report["additions"]):
+            raise ValueError("Unexpected archive layout")
+        for item in z.infolist():
+            if hashlib.sha256(z.read(item)).hexdigest() != report["additions"][item.filename]:
+                raise ValueError(f"Unexpected contents: {item.filename}")
+    report["archive_sha256"] = digest(archive)
+    report["archive_bytes"] = archive.stat().st_size
+
+
+def verify_local(folder, reference):
+    # Compare a local package with a separate GitHub Actions report, without downloading.
+    expected = json.loads(reference.read_text())
+    if (expected.get("board"), expected.get("product"), expected.get("build"),
+        expected.get("bootable")) != ("J71AP", "iPad4,1", "17H35", False):
+        raise ValueError("Expected a J71AP resource report for 17H35")
+    archive = folder / "J71-settings.zip"
+    if digest(archive) != expected["archive_sha256"]:
+        raise ValueError("Local archive differs from the reference")
+    with zipfile.ZipFile(archive) as z:
+        if not expected["additions"] or z.namelist() != sorted(expected["additions"]):
+            raise ValueError("Wrong file list")
+        for name, sha in expected["additions"].items():
+            if hashlib.sha256(z.read(name)).hexdigest() != sha:
+                raise ValueError(f"Archive entry mismatch: {name}")
+    print("Verified", len(expected["additions"]), "resource files offline.")
+
+
 def merge(stock, delta, dest):
     # Include stock sibling models, never framework executables or launch services.
     for group in GROUPS:
@@ -210,7 +266,10 @@ def main():
     mode.add_argument("--ipsw-dir", type=Path)
     mode.add_argument("--download", action="store_true", help="download 6.66 GB from Apple")
     parser.add_argument("--out", type=Path, default=Path("j71-resources"))
+    mode.add_argument("--verify", type=Path, metavar="REPORT", help="check an existing output against integration.json without downloading")
     args = parser.parse_args()
+    if args.verify:
+        return verify_local(args.out, args.verify)
     sys.path.insert(0, os.environ.get("REFRACT_DIR", str(Path.home() / "airbridge-refract/upstream")))
     from core import target
     specs = target.load("j72-ios13")["source_profiles"]
@@ -226,7 +285,9 @@ def main():
         staging = Path(work) / "inputs"
 
         def prepare(source):
-            return native_resources(source, delta), stage_inputs(source, staging), stage_wifi(source, staging), stage_radio_tools(source, staging)
+            inputs = stage_inputs(source, staging)
+            inputs.update(stage_regulatory(source, staging))
+            return native_resources(source, delta), inputs, stage_wifi(source, staging), stage_radio_tools(source, staging)
 
         native, inputs, wifi, radio = process_image(specs["j72"], prepare, args.ipsw_dir)
 
@@ -240,13 +301,9 @@ def main():
 
         report = process_image(specs["j96"], combine, args.ipsw_dir)
         archive = result / "J71-settings.zip"
-        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
-            for name in sorted(report["additions"]):
-                z.write(merged / name, name)
-        with zipfile.ZipFile(archive) as z:
-            if {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()} != report["additions"]:
-                raise ValueError("Archive contents mismatch")
+        write_archive(archive, merged, report)
         (result / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
+        verify_local(result, result / "integration.json")
         result.rename(args.out)
         print("Merged", len(report["additions"]), "J71 files. Preserved",
               report["unchanged_stock_files"], "stock settings. No boot image created.")
