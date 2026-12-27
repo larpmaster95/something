@@ -24,6 +24,46 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+TOUCH = "usr/share/firmware/multitouch/J71.mtprops"
+
+
+def stage_inputs(native, staging):
+    from patches.device.s5l8960x.ios13.rootfs.model_files import OSCAR
+    inputs = {}
+    for name in (TOUCH, OSCAR):
+        source = native / name
+        if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+            raise ValueError(f"Missing or invalid native input resource {name}")
+        copy_data(source, staging / name)
+        inputs[name] = digest(source)
+        if digest(staging / name) != inputs[name]:
+            raise ValueError(f"Native input copy mismatch {name}")
+    return inputs
+
+
+def merge_inputs(stock, staging, dest, inputs, report):
+    # Follow Refract's copy-if-missing policy. Preserve stock bytes on collision.
+    decisions = {}
+    for name, native_hash in inputs.items():
+        path = stock / name
+        present = path.exists()
+        if path.is_symlink() or (present and (not path.is_file() or not path.stat().st_size)):
+            raise ValueError(f"Invalid stock input resource {name}")
+        source = path if present else staging / name
+        expected = digest(path) if present else native_hash
+        copy_data(source, dest / name)
+        if digest(dest / name) != expected:
+            raise ValueError(f"Input copy mismatch {name}")
+        if present:
+            report["unchanged_stock_files"] += 1
+        else:
+            report["additions"][name] = expected
+        decisions[name] = dict(source_build="17H35" if present else "16H88",
+                               selected_sha256=expected, native_sha256=native_hash)
+        print(name, "preserved from 17H35" if present else "added from 16H88")
+    report["input_resources"] = decisions
+
+
 def merge(stock, delta, dest):
     # Include stock sibling models, never framework executables or launch services.
     for group in GROUPS:
@@ -67,7 +107,7 @@ def merge(stock, delta, dest):
         raise ValueError("Incomplete camera settings")
     read_plist(dest / THERMAL_OUT)
     return dict(board="J71AP", product="iPad4,1", build="17H35", bootable=False,
-                scope="merged model configuration directories only",
+                scope="model configuration and input resources only",
                 unchanged_stock_files=len(before), additions=added)
 
 
@@ -90,11 +130,18 @@ def main():
         delta, result = Path(work) / "delta", Path(work) / "result"
         result.mkdir()
         merged = result / "settings"
-        native = process_image(specs["j72"], lambda p: native_resources(p, delta), args.ipsw_dir)
+        staging = Path(work) / "inputs"
+
+        def prepare(source):
+            return native_resources(source, delta), stage_inputs(source, staging)
+
+        native, inputs = process_image(specs["j72"], prepare, args.ipsw_dir)
 
         def combine(stock):
             convert_configs(native, stock, delta)
-            return merge(stock, delta, merged)
+            report = merge(stock, delta, merged)
+            merge_inputs(stock, staging, merged, inputs, report)
+            return report
 
         report = process_image(specs["j96"], combine, args.ipsw_dir)
         archive = result / "J71-settings.zip"
