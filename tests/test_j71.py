@@ -19,7 +19,7 @@ class Board(unittest.TestCase):
         self.assertTrue(t["experimental"])
         self.assertEqual(t["default_placement"], "new")
 
-    def tree(self, board="J71AP", data=4, cellular=False):
+    def tree(self, board="J71AP", data=4, cellular=False, product="iPad4,1"):
         from tools.devicetree_parse import parse
         from tools.devicetree_repack import repack
         def prop(name, value):
@@ -30,13 +30,14 @@ class Board(unittest.TestCase):
         fstab = [prop("name","fstab"), volume("System",3), volume("Data",data)]
         if cellular:
             fstab.append(volume("Baseband-Data",5))
-        tree = {"device-tree":[prop("name","device-tree"), prop("model",board),
+        tree = {"device-tree":[prop("name","device-tree"), prop("model",product),
+                               prop("compatible",board+"\0"+product+"\0AppleARM"),
                                [prop("name","filesystems"), fstab]]}
         return parse(repack(tree))
 
     def test_roundtrip(self):
-        self.assertEqual(check_tree(self.tree())["model"], "J71AP")
-        for bad in (self.tree("J72AP"),self.tree(data=2),self.tree(cellular=True)):
+        self.assertEqual(check_tree(self.tree())["model"], "iPad4,1")
+        for bad in (self.tree("J72AP"), self.tree(product="iPad4,2"), self.tree("J71AP\0J72AP"),self.tree(data=2),self.tree(cellular=True)):
             with self.assertRaises(ValueError):
                 check_tree(bad)
 
@@ -47,7 +48,7 @@ class Board(unittest.TestCase):
             with self.subTest(model=model), self.assertRaises(ValueError):
                 check_tree(tree)
         tree = self.tree()
-        tree["device-tree"].insert(0, dict(name="model", value="J72AP"))
+        tree["device-tree"].insert(0, dict(name="model", value="iPad4,1"))
         with self.assertRaises(ValueError):
             check_tree(tree)
 
