@@ -54,7 +54,23 @@ def audit(root):
     for path in sorted(air - wifi):
         kind = "board-specific" if "J72" in path else "J72-only"
         print(kind, path)
-    print("No J71 filesystem files have been verified. Boot compatibility remains unknown.")
+    # Historical ls -ld observations only. Never used as a source or install list.
+    observed = {
+        "Library/Audio/Tunings/J71": "directory",
+        "System/Library/Frameworks/MediaToolbox.framework/J71": "directory",
+        "System/Library/LaunchDaemons/com.apple.jetsamproperties.J71.plist": "file, 42454 bytes",
+        "System/Library/PrivateFrameworks/ACTFramework.framework/J71": "directory",
+        "System/Library/Watchdog/ThermalMonitor.bundle/J71AP.bundle/Info.plist": "file, 13315 bytes",
+    }
+    print("Prior manual observations on one J71AP running 12.5.8 (16H88).")
+    print("This command does not inspect the connected device's filesystem.")
+    for path, kind in observed.items():
+        print(f"/{path} ({kind})")
+    expected = {p.replace("J72", "J71") for p in air - wifi if "J72" in p}
+    print(f"Board path names matched against observations: {len(expected & observed.keys())}/{len(expected)}")
+    for missing in sorted(expected - observed.keys()):
+        print("Unconfirmed candidate:", missing)
+    print("File contents and iPadOS 13.7 boot compatibility remain unverified.")
 
 
 def main():
