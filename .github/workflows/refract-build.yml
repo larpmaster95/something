@@ -16,12 +16,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      REFRACT_DIR: ${{ runner.temp }}/refract-upstream
       REFRACT_DOWNLOAD_IPSW: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set upstream checkout directory
+        run: echo "REFRACT_DIR=$RUNNER_TEMP/refract-upstream" >> "$GITHUB_ENV"
       - name: Install host packages
         run: bash scripts/host-deps.sh
       - name: Build host tooling at pinned upstream revision
