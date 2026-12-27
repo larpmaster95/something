@@ -1,0 +1,5 @@
+# Generated Apple model files and large local restore archives
+/j71-resources/
+*.ipsw
+*.dmg
+__pycache__/
