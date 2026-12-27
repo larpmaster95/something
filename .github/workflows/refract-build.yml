@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 90
     env:
       REFRACT_DOWNLOAD_IPSW: "1"
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
     steps:
       - uses: actions/checkout@v4
         with:
