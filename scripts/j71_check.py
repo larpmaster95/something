@@ -33,9 +33,19 @@ def check_tree(tree):
     from patches.lib.devicetree import props, find_node_by_path
     root = tree["device-tree"]
     meta = props(root)
-    models = [p.get("value") for p in root if isinstance(p, dict) and p.get("name") == "model"]
-    if len(models) != 1 or str(models[0]).casefold() != "j71ap":
-        raise ValueError(f"Expected a single J71AP model, got {models!r}")
+    # Apple's model is the product. The board is a separate compatible token.
+    def one(name):
+        values = [p.get("value") for p in root if isinstance(p, dict) and p.get("name") == name]
+        if len(values) != 1 or not isinstance(values[0], str):
+            raise ValueError(f"Missing or ambiguous root {name}")
+        return values[0]
+
+    if one("model") != "iPad4,1":
+        raise ValueError(f"Unexpected product: {meta.get('model')!r}")
+    tokens = one("compatible").replace(r"\x00", "\0").casefold().split("\0")
+    boards = [t for t in tokens if t.endswith("ap") and t.startswith("j")]
+    if boards != ["j71ap"]:
+        raise ValueError(f"Unexpected compatible list: {tokens!r}")
     fstab = find_node_by_path(root, ["filesystems","fstab"]) or []
     entries = [props(n) for n in fstab if isinstance(n,list)]
     volumes = {}
@@ -48,7 +58,7 @@ def check_tree(tree):
         volumes[name] = entry.get("vol.fs_spec")
     if "Baseband-Data" in volumes or volumes.get("System") != "/dev/disk0s1s3" or volumes.get("Data") != "/dev/disk0s1s4":
         raise ValueError("Unexpected test fstab: " + str(volumes))
-    return {"model":meta.get("model"), "test_volumes":volumes,
+    return {"model":meta.get("model"), "board":boards[0], "test_volumes":volumes,
             "product_id":props(find_node_by_path(root,["product"]) or []).get("product-id")}
 
 def main():
