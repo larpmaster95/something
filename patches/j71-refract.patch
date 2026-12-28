@@ -1,0 +1,74 @@
+diff --git a/core/bootlogo.py b/core/bootlogo.py
+index 25ab082..380ae2c 100644
+--- a/core/bootlogo.py
++++ b/core/bootlogo.py
+@@ -11,7 +11,7 @@ import zlib
+ SETTING = "refract_boot_logo"
+ SETTINGS = {SETTING: True}
+ # 机型 → 面板原生（竖屏）尺寸
+-PANELS = {"n56": (1080, 1920), "n61": (750, 1334), "j72": (1536, 2048), "j85": (1536, 2048), "j81": (1536, 2048)}
++PANELS = {"n56": (1080, 1920), "n61": (750, 1334), "j71": (1536, 2048), "j72": (1536, 2048), "j85": (1536, 2048), "j81": (1536, 2048)}
+ 
+ 
+ def enabled(t):
+diff --git a/devices/j71.py b/devices/j71.py
+new file mode 100644
+index 0000000..adce729
+--- /dev/null
++++ b/devices/j71.py
+@@ -0,0 +1,12 @@
++"""Experimental iPad Air Wi-Fi (J71AP / iPad4,1) hardware profile."""
++from copy import deepcopy
++from devices.j72 import DEVICE as _AIR
++
++DEVICE = deepcopy(_AIR)
++DEVICE.update(id="j71", name="iPad Air Wi-Fi", model="j71ap",
++              product="iPad4,1", touch="multi-touch,j71")
++# Board-specific identifiers must be measured on J71, not inherited.
++DEVICE.pop("product_id", None)
++DEVICE.pop("cl_platform", None)
++DEVICE["native"]["profile"] = "j71"
++DEVICE["donor_whitelist"] = "patches.device.j71.donor_whitelist"
+diff --git a/patches/device/j71/donor_whitelist.py b/patches/device/j71/donor_whitelist.py
+new file mode 100644
+index 0000000..aca24e1
+--- /dev/null
++++ b/patches/device/j71/donor_whitelist.py
+@@ -0,0 +1,6 @@
++"""J71 Wi-Fi model resource inventory. No cellular firmware."""
++from patches.device.j72.donor_whitelist import WHITELIST as _AIR
++
++WHITELIST = {"ios13": tuple(path.replace("J72", "J71")
++                            for path in _AIR["ios13"]
++                            if "baseband" not in path.casefold())}
+diff --git a/ports/ipsw_sources.py b/ports/ipsw_sources.py
+index 898f85c..1be2d87 100644
+--- a/ports/ipsw_sources.py
++++ b/ports/ipsw_sources.py
+@@ -60,7 +60,7 @@ SOURCES = {path.rsplit("/", 1)[1]: {"url": _BASE + path, "sha256": sha256, "size
+ 
+ # 机型 → 所在 IPSW 的文件名前缀（mac 的各机型共用一份，随便取一台 M1 的）
+ FAMILY = {"n56": "iPhone_5.5", "n66": "iPhone_5.5", "n61": "iPhone_4.7", "n71": "iPhone_4.7", "d21": "iPhone_5.5_P3",
+-          **dict.fromkeys(("j72", "j85"), "iPad_64bit"), **dict.fromkeys(("j81", "j96", "j97"), "iPad_64bit_TouchID"),
++          **dict.fromkeys(("j71", "j72", "j85"), "iPad_64bit"), **dict.fromkeys(("j81", "j96", "j97"), "iPad_64bit_TouchID"),
+           **dict.fromkeys(("j71s", "j71b"), "iPad_64bit_TouchID_ASTC"), "j42d": "AppleTV5,3", "j274": "UniversalMac"}
+ 
+ 
+diff --git a/ports/j71.py b/ports/j71.py
+new file mode 100644
+index 0000000..a669739
+--- /dev/null
++++ b/ports/j71.py
+@@ -0,0 +1,12 @@
++"""iPadOS 13.7 Wi-Fi port candidate, not tested on hardware."""
++from copy import deepcopy
++from ports.j72 import PORTS as _AIR
++from ports.j85 import PORTS as _WIFI
++
++_port = deepcopy(_AIR["ios13"])
++_port.update(experimental=True, default_placement="new",
++             features=deepcopy(_WIFI["ios13"]["features"]))
++_port["derived"]["native_dt"] = "j71-16H88/DeviceTree.jsonc"
++_port["derived"].pop("j72_kernel12", None)
++_port["derived"]["j71_kernel12"] = "j71-16H88/kernel.raw"
++PORTS = {"ios13": _port}
