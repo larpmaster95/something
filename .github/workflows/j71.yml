@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['scripts/j71_check.py', '.github/workflows/j71.yml']
+    paths: ['scripts/j71_check.py', 'scripts/j71_port.py', 'tests/test_j71_port.py', '.github/workflows/j71.yml']
 defaults:
   run:
     shell: bash
@@ -28,7 +28,10 @@ jobs:
       - name: Build host tooling at pinned upstream revision
         run: bash scripts/prepare.sh 2>&1 | tee host-build.log
       - name: Validate launcher guards
-        run: python3 -m unittest discover -s tests -v
+        run: |
+          export PYTHONPATH="$REFRACT_DIR/tools/bin/pydeps${PYTHONPATH:+:$PYTHONPATH}"
+          "$REFRACT_DIR/.venv/bin/python" -c 'import numpy, capstone'
+          "$REFRACT_DIR/.venv/bin/python" -m unittest discover -s tests -v
       - name: Validate J71 DeviceTree and build unsigned A7 kernel
         run: |
           mkdir -p reports
