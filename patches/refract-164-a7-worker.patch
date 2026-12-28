@@ -1,0 +1,273 @@
+diff --git a/patches/device/s5l8960x/ios13/kc/native_drivers.py b/patches/device/s5l8960x/ios13/kc/native_drivers.py
+index a5aedf1..3877f77 100644
+--- a/patches/device/s5l8960x/ios13/kc/native_drivers.py
++++ b/patches/device/s5l8960x/ios13/kc/native_drivers.py
+@@ -4,6 +4,7 @@ import subprocess
+ import sys
+ 
+ from core.context import REPO
++from refract_deps import pythonpath_env
+ from patches.device.s5l8960x.kc import wifi_stats
+ from patches.lib.kernel.step import KernelStep
+ 
+@@ -15,5 +16,5 @@ class NativeDrivers(KernelStep):
+ 
+     def build(self, ctx, source, work):
+         subprocess.run([sys.executable, "-m", "patches.lib.epitaxy.classes.family_port", "--input", str(wifi_stats.install(source, 13, work)), "--out", work], cwd=REPO, check=True,
+-                       env={**os.environ, "REFRACT_PORT": "patches.device.s5l8960x.ios13.kc.native", "REFRACT_BOARD": ctx.t["device"]["id"]})
++                       env=pythonpath_env({**os.environ, "REFRACT_PORT": "patches.device.s5l8960x.ios13.kc.native", "REFRACT_BOARD": ctx.t["device"]["id"]}))
+         return dict(output_kernel=os.path.join(work, "kernelcache.ported.raw"))
+diff --git a/patches/device/s5l8960x/kc/native_build.py b/patches/device/s5l8960x/kc/native_build.py
+index de42cc1..496720c 100644
+--- a/patches/device/s5l8960x/kc/native_build.py
++++ b/patches/device/s5l8960x/kc/native_build.py
+@@ -11,8 +11,12 @@ import subprocess
+ import sys
+ from pathlib import Path
+ 
+-from patches.lib.epitaxy import show
+-from patches.lib.epitaxy.classes import port
++import refract_deps
++
++refract_deps.prepend_sys_path()
++
++from patches.lib.epitaxy import show  # noqa: E402
++from patches.lib.epitaxy.classes import port  # noqa: E402
+ 
+ VERSION = next((a for a in sys.argv[1:] if a in ("14", "15", "16", "17")), "14")
+ PORT = f"patches.device.s5l8960x.ios{VERSION}.kc."
+diff --git a/patches/device/s5l8960x/kc/native_drivers.py b/patches/device/s5l8960x/kc/native_drivers.py
+index b1ab5a8..314572f 100644
+--- a/patches/device/s5l8960x/kc/native_drivers.py
++++ b/patches/device/s5l8960x/kc/native_drivers.py
+@@ -3,6 +3,7 @@ import os
+ import sys
+ 
+ from core.context import REPO
++from refract_deps import pythonpath_env
+ from patches.lib.epitaxy.show import run
+ from patches.lib.kernel.step import KernelStep
+ 
+@@ -15,4 +16,4 @@ class NativeDrivers(KernelStep):
+ 
+     def build(self, ctx, source, work):
+         return dict(output_kernel=run([sys.executable, "-m", "patches.device.s5l8960x.kc.native_build", ctx.t["version"][3:], "--input", str(source), work],
+-                                      cwd=REPO, env={**os.environ, "REFRACT_BOARD": ctx.t["device"]["id"]}))
++                                      cwd=REPO, env=pythonpath_env({**os.environ, "REFRACT_BOARD": ctx.t["device"]["id"]})))
+diff --git a/patches/lib/epitaxy/classes/family_port.py b/patches/lib/epitaxy/classes/family_port.py
+index d8c5739..e346df7 100644
+--- a/patches/lib/epitaxy/classes/family_port.py
++++ b/patches/lib/epitaxy/classes/family_port.py
+@@ -6,14 +6,13 @@
+ """
+ import argparse
+ import json
++import os
+ import sys
++import traceback
+ from pathlib import Path
+ 
++import refract_deps
+ from patches.lib.epitaxy import show
+-from patches.lib.epitaxy.classes.family_build import FamilyBuilder, verify
+-from patches.lib.epitaxy.classes.family_spec import all_specs, superseded
+-from patches.lib.epitaxy.classes.images import PORT
+-from patches.lib.epitaxy.classes.prepare import ensure
+ 
+ 
+ class Later:
+@@ -36,11 +35,43 @@ def main():
+     parser.add_argument('--input', type=lambda text: Later() if text == '-' else Path(text), required=True)
+     parser.add_argument('--out', type=Path, required=True)
+     args = parser.parse_args()
+-    with show.stage():
+-        port(args)
++    # A fresh Python subprocess does not inherit the parent's sys.path.
++    refract_deps.prepend_sys_path()
++    args.out.mkdir(parents=True, exist_ok=True)
++    failure = args.out / 'family-port-error.txt'
++    failure.unlink(missing_ok=True)
++    try:
++        with show.stage():
++            port(args)
++    except (Exception, SystemExit) as exc:
++        if isinstance(exc, SystemExit) and exc.code in (None, 0):
++            raise
++        # Keep the actual worker error even if the caller only shows
++        # CalledProcessError. In particular, imports can fail before any build.
++        report = (
++            f"board={os.environ.get('REFRACT_BOARD', 'j72')}\n"
++            f"port={os.environ.get('REFRACT_PORT', '')}\n"
++            f"python={sys.version}\n"
++            f"{traceback.format_exc()}"
++        )
++        if getattr(exc, 'message', None):
++            report += f"\n{exc.message}\n"
++        try:
++            failure.write_text(report, encoding='utf-8')
++        except OSError as log_error:
++            print(f"不能写入移植错误报告: {log_error}", file=sys.stderr, flush=True)
++        else:
++            print(f"移植错误报告: {failure}", file=sys.stderr, flush=True)
++        raise
+ 
+ 
+ def port(args):
++    # Import the engine inside the reporting scope, not at module startup.
++    from patches.lib.epitaxy.classes.family_build import FamilyBuilder, verify
++    from patches.lib.epitaxy.classes.family_spec import all_specs, superseded
++    from patches.lib.epitaxy.classes.images import PORT
++    from patches.lib.epitaxy.classes.prepare import ensure
++
+     ensure()
+     specs, renames, skipped = all_specs()
+     strip = superseded(specs)                                           # 与合成成员重名的新内核原版（A8 的同类驱动）：剥掉，换成 A7 的
+@@ -68,8 +99,7 @@ def port(args):
+     for name, why in skipped.items():
+         print(f'跳过 {name}: {why[:200]}')
+     if problems:
+-        print('校验问题：', *problems[:20], sep='\n  ')
+-        sys.exit(1)
++        sys.exit('校验问题：\n  ' + '\n  '.join(problems[:20]))
+     print(f'A7 kext {len(specs)} 个已合成：{out}')
+ 
+ 
+diff --git a/refract_deps.py b/refract_deps.py
+index 8c05fac..27e446c 100644
+--- a/refract_deps.py
++++ b/refract_deps.py
+@@ -27,6 +27,7 @@ PROBE = (
+     "md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN); "
+     "assert next(md.disasm(bytes.fromhex('1f2003d5'), 0)).mnemonic == 'nop'; "
+     "from PIL import Image; Image.new('RGB', (1, 1)); "
++    "import numpy as np; assert int(np.arange(4, dtype=np.int64).sum()) == 6; "
+     "print(capstone.__file__)"
+ )
+ 
+@@ -76,7 +77,7 @@ def probe_env(base=None, path=None):
+ 
+ 
+ def probe(path=None, python=None):
+-    """Return (ok, output) for a real Capstone import and ARM64 decode."""
++    """Return (ok, output) for native Python dependency smoke tests."""
+     result = subprocess.run(
+         [python or sys.executable, "-c", PROBE],
+         env=probe_env(path=path), capture_output=True, text=True,
+@@ -131,7 +132,7 @@ def install(runner=None):
+         )
+     ok, output = probe(path=staging)
+     if not ok:
+-        raise RuntimeError(f"Capstone 依赖校验失败：{output}")
++        raise RuntimeError(f"Python 依赖校验失败：{output}")
+     if PYDEPS.exists():
+         PYDEPS.rename(previous)
+     staging.rename(PYDEPS)
+diff --git a/tests/test_a7_worker_diagnostics.py b/tests/test_a7_worker_diagnostics.py
+new file mode 100644
+index 0000000..dea75de
+--- /dev/null
++++ b/tests/test_a7_worker_diagnostics.py
+@@ -0,0 +1,85 @@
++"""Offline regressions for A7 worker diagnostics; no IPSWs or device needed."""
++import contextlib
++import io
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from unittest import mock
++
++from patches.lib.epitaxy.classes import family_port
++import refract_deps
++
++
++class A7WorkerDiagnostics(unittest.TestCase):
++    def test_worker_exception_is_preserved(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "native"
++            argv = ["family_port", "--input", "synthetic.raw", "--out", str(out)]
++            with mock.patch.object(sys, "argv", argv), \
++                    mock.patch.dict(os.environ, {"REFRACT_GUI": "0", "REFRACT_BOARD": "j71"}), \
++                    mock.patch.object(family_port, "port", side_effect=ModuleNotFoundError("missing test dependency")), \
++                    mock.patch.object(refract_deps, "prepend_sys_path") as prepend, \
++                    contextlib.redirect_stderr(io.StringIO()):
++                with self.assertRaisesRegex(ModuleNotFoundError, "missing test dependency"):
++                    family_port.main()
++                prepend.assert_called_once()
++            report = (out / "family-port-error.txt").read_text()
++            self.assertIn("board=j71", report)
++            self.assertIn("ModuleNotFoundError: missing test dependency", report)
++
++    def test_failed_validation_is_not_ignored(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp)
++            argv = ["family_port", "--input", "synthetic.raw", "--out", str(out)]
++            with mock.patch.object(sys, "argv", argv), \
++                    mock.patch.dict(os.environ, {"REFRACT_GUI": "0", "REFRACT_BOARD": "j85"}), \
++                    mock.patch.object(family_port, "port", side_effect=SystemExit("validation failure")), \
++                    contextlib.redirect_stderr(io.StringIO()):
++                with self.assertRaises(SystemExit) as exc:
++                    family_port.main()
++                self.assertEqual(exc.exception.code, "validation failure")
++            report = (out / "family-port-error.txt").read_text()
++            self.assertIn("board=j85", report)
++            self.assertIn("validation failure", report)
++
++    def test_success_clears_stale_report(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp)
++            report = out / "family-port-error.txt"
++            report.write_text("previous run failed")
++            argv = ["family_port", "--input", "synthetic.raw", "--out", str(out)]
++            with mock.patch.object(sys, "argv", argv), \
++                    mock.patch.dict(os.environ, {"REFRACT_GUI": "0"}), \
++                    mock.patch.object(family_port, "port") as worker:
++                family_port.main()
++                worker.assert_called_once()
++            self.assertFalse(report.exists())
++
++    def test_child_env_includes_prepared_dependencies(self):
++        env = refract_deps.pythonpath_env({"PYTHONPATH": "/other"})
++        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], str(refract_deps.PYDEPS))
++        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[1], "/other")
++
++
++    def test_fresh_worker_can_import_repo_local_dependency(self):
++        # The parent's in-memory sys.path is not inherited by python -m.
++        with tempfile.TemporaryDirectory() as tmp:
++            local = Path(tmp) / "pydeps"
++            local.mkdir()
++            (local / "refract_a7_test_dependency.py").write_text("VALUE = 13\n")
++            cmd = [sys.executable, "-c", "import refract_a7_test_dependency as m; assert m.VALUE == 13"]
++            base = dict(os.environ)
++            base.pop("PYTHONPATH", None)
++            with mock.patch.object(refract_deps, "PYDEPS", local), \
++                    mock.patch.object(sys, "path", [str(local), *sys.path]):
++                without = subprocess.run(cmd, env=base, capture_output=True, text=True)
++                self.assertNotEqual(without.returncode, 0)
++                repaired = subprocess.run(cmd, env=refract_deps.pythonpath_env(base), capture_output=True, text=True)
++                self.assertEqual(repaired.returncode, 0, repaired.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/host/doctor.py b/tools/host/doctor.py
+index 9804fd5..1684230 100644
+--- a/tools/host/doctor.py
++++ b/tools/host/doctor.py
+@@ -62,10 +62,11 @@ def audit(target):
+         else:
+             add(key, "error", "; ".join(problems))
+ 
+-    imports = ("capstone", "progressbar", "typing_extensions")
++    imports = ("capstone", "progressbar", "typing_extensions", "numpy")
+     script = ("import importlib; "
+               f"modules = [importlib.import_module(n) for n in {imports!r}]; "
+-              "import capstone; "
++              "import capstone; import numpy as np; "
++              "assert int(np.arange(4, dtype=np.int64).sum()) == 6; "
+               "md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN); "
+               "assert next(md.disasm(bytes.fromhex('1f2003d5'), 0)).mnemonic == 'nop'; "
+               "print('\\n'.join(m.__name__ + ': ' + str(m.__file__) for m in modules))")
