@@ -3,26 +3,11 @@ from pathlib import Path
 import argparse, hashlib, json, os, sys, tempfile, ssl
 
 def profile():
-    from core import target
-    from ports import ipsw_sources
-    ipsw_sources.FAMILY["j71"] = "iPad_64bit"
-    # Use the Air hardware family, with the Wi-Fi-only feature set from mini 2.
-    t = target.load("j72-ios13")
-    t.update(name="j71-ios13", experimental=True, default_placement="new",
-             features=target.ports("j85")["ios13"]["features"])
-    dev = t["device"]
-    dev.update(id="j71", model="j71ap", product="iPad4,1", touch="multi-touch,j71")
-    for key in ("product_id", "cl_platform"):
-        dev.pop(key, None)  # never inherit unverified J72 identifiers
-    t["native"]["profile"] = "j71"
-    t["source_profiles"]["j71"] = t["source_profiles"].pop("j72")
-    t["derived"]["native_dt"] = "j71-16H88/DeviceTree.jsonc"
-    t["derived"].pop("j72_kernel12", None)
-    t["derived"]["j71_kernel12"] = "j71-16H88/kernel.raw"
-    t["mounts"].update(system_b=3, data_b=4)  # synthetic test fixture only
+    from j71_port import profile as load_port
+    t = load_port()
+    # Test partitions only. Never infer actual volume numbers from this check.
+    t["mounts"].update(system_b=3, data_b=4)
     t.pop("ramdisk_dir", None)
-    if "baseband" in t["features"] or "baseband" in t["slices"]:
-        raise ValueError("Cellular settings detected")
     return t
 
 def fingerprint(path):
@@ -85,6 +70,9 @@ def main():
             ctx=Context(profile(),workdir=work)
             ctx.tools=Tools(ctx)
             selection=patch.select(ctx.t)
+            from j71_port import rootfs_plan
+            result["integrated_port"] = rootfs_plan(ctx.t, selection)
+            print("J71 target registry and rootfs resource selection validated", flush=True)
             if any(p.feature=="baseband" for group in selection.values() for p in group):
                 raise ValueError("Cellular patch in Wi-Fi build")
             # The upstream A7 engine uses J72 symbol offsets. Prove kernel parity first.
